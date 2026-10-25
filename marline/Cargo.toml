@@ -19,6 +19,10 @@ runtime-metrics = ["dep:marline_metrics", "marline_scrub/runtime-metrics"]
 [dev-dependencies]
 criterion = { version = "0.5", features = ["html_reports"] }
 serde_json = "1"
+marline_palantir = { path = "../marline_palantir" }
+marline_scrub = { path = "../marline_scrub" }
+marline_sketcher = { path = "../marline_sketcher" }
+marline_index = { path = "../marline_index" }
 
 
 [profile.release]
