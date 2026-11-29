@@ -8,6 +8,8 @@ use chunkfs::chunkers::{FastChunker, SizeParams};
 use chunkfs::hashers::Sha256Hasher;
 use chunkfs::{DataContainer, FileSystem};
 use common::{build, fmt_size, report, Options};
+#[cfg(feature = "runtime-metrics")]
+use marline_metrics::{MetricsRecorder, Stage};
 use marline_scrub::clusterer::EqClusterer;
 use marline_scrub::decoder::GdeltaDecoder;
 use marline_scrub::encoder::GdeltaEncoder;
@@ -26,15 +28,17 @@ const CHUNK_AVG: usize = 32 * 1024;
 const CHUNK_MAX: usize = 64 * 1024;
 
 /// Creates a filesystem with the same SBC pipeline as `marline/src/main.rs`.
-fn make_fs() -> FileSystem<ChunkDb, [u8; 32], SketcherKey, SBCMap<GdeltaDecoder, SpeedSketchHash>> {
+fn make_fs(
+    #[cfg(feature = "runtime-metrics")] metrics: &MetricsRecorder,
+) -> FileSystem<ChunkDb, [u8; 32], SketcherKey, SBCMap<GdeltaDecoder, SpeedSketchHash>> {
+    let scrubber =
+        SBCScrubber::new(SpeedSketchHasher::new(), EqClusterer::new(0), GdeltaEncoder::new(false));
+    #[cfg(feature = "runtime-metrics")]
+    let scrubber = scrubber.with_metrics(metrics.clone());
     FileSystem::new_with_scrubber(
         ChunkDb::new(),
         SBCMap::new(GdeltaDecoder::new(false)),
-        Box::new(SBCScrubber::new(
-            SpeedSketchHasher::new(),
-            EqClusterer::new(0),
-            GdeltaEncoder::new(false),
-        )),
+        Box::new(scrubber),
         Sha256Hasher::default(),
     )
 }
@@ -77,7 +81,12 @@ fn full_corpus_survives_scrub_roundtrip() {
     let corpus = build(42, &Options::default());
     let docs = corpus.all();
 
-    let mut fs = make_fs();
+    #[cfg(feature = "runtime-metrics")]
+    let metrics = MetricsRecorder::enabled_all();
+    let mut fs = make_fs(
+        #[cfg(feature = "runtime-metrics")]
+        &metrics,
+    );
     let origins = write_all(&mut fs, &docs);
 
     let pre = read_all(&fs, docs.len());
@@ -118,7 +127,22 @@ fn full_corpus_survives_scrub_roundtrip() {
             ("scrub left", fmt_size(measurements.data_left)),
             ("clusters", cluster_report.to_string()),
         ],
+        #[cfg(feature = "runtime-metrics")]
+        scrub_latency_rows(&metrics),
     );
+}
+
+#[cfg(feature = "runtime-metrics")]
+fn scrub_latency_rows(metrics: &MetricsRecorder) -> Vec<(&'static str, String)> {
+    common::stage_metrics_rows(
+        metrics,
+        &[
+            (Stage::SbcHashing, 1),
+            (Stage::SbcClustering, 1),
+            (Stage::SbcEncoding, 1),
+            (Stage::SbcScrubTotal, 1),
+        ],
+    )
 }
 
 /// Reads one named file back fully.
@@ -135,7 +159,12 @@ fn edge_case_documents_roundtrip() {
     let corpus = build(7, &Options::default());
     let edge: Vec<u8> = corpus.edge_cases().concat();
 
-    let mut fs = make_fs();
+    #[cfg(feature = "runtime-metrics")]
+    let metrics = MetricsRecorder::enabled_all();
+    let mut fs = make_fs(
+        #[cfg(feature = "runtime-metrics")]
+        &metrics,
+    );
     let mut handle = fs
         .create_file("edge", FastChunker::new(SizeParams::new(CHUNK_MIN, CHUNK_AVG, CHUNK_MAX)))
         .unwrap();
@@ -155,5 +184,7 @@ fn edge_case_documents_roundtrip() {
             ("scrub processed", fmt_size(measurements.processed_data)),
             ("scrub left", fmt_size(measurements.data_left)),
         ],
+        #[cfg(feature = "runtime-metrics")]
+        scrub_latency_rows(&metrics),
     );
 }

@@ -232,10 +232,46 @@ pub fn build(seed: u64, opts: &Options) -> Corpus {
     Corpus { similar_groups, unrelated, edge_cases }
 }
 
+/// Checks sample counts and formats latency rows for the scenario report.
+#[cfg(feature = "runtime-metrics")]
+pub fn stage_metrics_rows(
+    recorder: &marline_metrics::MetricsRecorder,
+    expected: &[(marline_metrics::Stage, usize)],
+) -> Vec<(&'static str, String)> {
+    let snapshot = recorder.snapshot();
+    expected
+        .iter()
+        .map(|&(stage, count)| {
+            let name = stage.as_str();
+            let sample = snapshot
+                .stages()
+                .iter()
+                .find(|sample| sample.stage() == stage)
+                .unwrap_or_else(|| panic!("missing {name} measurement"));
+            assert_eq!(sample.count() as usize, count, "unexpected sample count for {name}");
+            let average_ms = sample.average().as_secs_f64() * 1_000.0;
+            let value = if count == 1 {
+                format!("{average_ms:.3} ms")
+            } else {
+                format!("avg {average_ms:.3} ms ({count} samples)")
+            };
+            (name, value)
+        })
+        .collect()
+}
+
 /// Prints a small aligned key/value block under a title.
-pub fn report(title: &str, rows: &[(&str, String)]) {
+pub fn report(
+    title: &str,
+    rows: &[(&str, String)],
+    #[cfg(feature = "runtime-metrics")] timings: Vec<(&str, String)>,
+) {
     eprintln!("==== {title} ====");
     for (label, value) in rows {
+        eprintln!("  {label:<22} {value}");
+    }
+    #[cfg(feature = "runtime-metrics")]
+    for (label, value) in timings {
         eprintln!("  {label:<22} {value}");
     }
     eprintln!("--------------------");

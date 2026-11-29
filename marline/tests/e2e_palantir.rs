@@ -14,6 +14,8 @@ use chunkfs::hashers::Sha256Hasher;
 use chunkfs::{DataContainer, Hasher, Scrub};
 use common::{build, fmt_size, report, Options};
 use marline_index::heuristic_index::SearchConfig;
+#[cfg(feature = "runtime-metrics")]
+use marline_metrics::{MetricsBatch, MetricsRecorder, Stage};
 use marline_palantir::encoder::GdeltaEncoder;
 use marline_palantir::lifecycle_manager::LifecycleManager;
 use marline_palantir::palantir_scrubber::PalantirScrubber;
@@ -47,11 +49,30 @@ fn store_doc(
     scrubber: &mut PalantirScrubber<PalantirHasher, Hash, GdeltaEncoder, 3>,
     target_map: &mut TargetMap,
     doc: &[u8],
+    #[cfg(feature = "runtime-metrics")] metrics: &mut MetricsBatch,
 ) {
     let hash = hash_data(doc);
     let mut database: HashMap<Hash, DataContainer<Hash>> = HashMap::new();
     database.insert(hash, DataContainer::from(doc.to_vec()));
-    scrubber.scrub(&mut database, target_map).unwrap();
+    let scrub = || scrubber.scrub(&mut database, target_map);
+    #[cfg(feature = "runtime-metrics")]
+    let result = metrics.measure(Stage::PalantirScrubTotal, scrub);
+    #[cfg(not(feature = "runtime-metrics"))]
+    let result = {
+        let mut scrub = scrub;
+        scrub()
+    };
+    result.unwrap();
+}
+
+#[cfg(feature = "runtime-metrics")]
+fn scrub_latency_rows(
+    recorder: &MetricsRecorder,
+    metrics: MetricsBatch,
+    documents: usize,
+) -> Vec<(&'static str, String)> {
+    drop(metrics);
+    common::stage_metrics_rows(recorder, &[(Stage::PalantirScrubTotal, documents)])
 }
 
 /// Decodes a stored target back into source bytes.
@@ -94,16 +115,32 @@ fn similar_group_stores_versions_as_recoverable_deltas() {
 
     let mut scrubber = make_scrubber();
     let mut target_map: TargetMap = HashMap::new();
+    #[cfg(feature = "runtime-metrics")]
+    let recorder = MetricsRecorder::enabled_all();
+    #[cfg(feature = "runtime-metrics")]
+    let mut metrics = recorder.batch();
     let base_hash = hash_data(base);
 
     // Base goes in first, stored raw.
-    store_doc(&mut scrubber, &mut target_map, base);
+    store_doc(
+        &mut scrubber,
+        &mut target_map,
+        base,
+        #[cfg(feature = "runtime-metrics")]
+        &mut metrics,
+    );
     assert!(!scrubber.delta_bases().contains_key(&base_hash), "base chunk must be stored raw");
 
     let mut deltas = 0;
     for version in versions {
         let version_hash = hash_data(version);
-        store_doc(&mut scrubber, &mut target_map, version);
+        store_doc(
+            &mut scrubber,
+            &mut target_map,
+            version,
+            #[cfg(feature = "runtime-metrics")]
+            &mut metrics,
+        );
         if scrubber.delta_bases().contains_key(&version_hash) {
             deltas += 1;
         }
@@ -132,12 +169,14 @@ fn similar_group_stores_versions_as_recoverable_deltas() {
         &[
             ("base bytes", fmt_size(base.len())),
             ("versions", versions.len().to_string()),
+            ("original bytes", fmt_size(orig_bytes)),
             ("deltas stored", deltas.to_string()),
             ("decoded OK", ok.to_string()),
             ("delta bytes", fmt_size(delta_bytes)),
-            ("original bytes", fmt_size(orig_bytes)),
             ("saving", format!("{saving:.1}%")),
         ],
+        #[cfg(feature = "runtime-metrics")]
+        scrub_latency_rows(&recorder, metrics, group.len()),
     );
 }
 
@@ -146,11 +185,21 @@ fn unrelated_documents_are_stored_raw_and_roundtrip() {
     let corpus = build(42, &Options::default());
     let mut scrubber = make_scrubber();
     let mut target_map: TargetMap = HashMap::new();
+    #[cfg(feature = "runtime-metrics")]
+    let recorder = MetricsRecorder::enabled_all();
+    #[cfg(feature = "runtime-metrics")]
+    let mut metrics = recorder.batch();
 
     let mut stored_bytes: usize = 0;
     for doc in corpus.unrelated() {
         let hash = hash_data(doc);
-        store_doc(&mut scrubber, &mut target_map, doc);
+        store_doc(
+            &mut scrubber,
+            &mut target_map,
+            doc,
+            #[cfg(feature = "runtime-metrics")]
+            &mut metrics,
+        );
         stored_bytes += doc.len();
         assert!(
             !scrubber.delta_bases().contains_key(&hash),
@@ -167,6 +216,8 @@ fn unrelated_documents_are_stored_raw_and_roundtrip() {
             ("stored raw bytes", fmt_size(stored_bytes)),
             ("deltas", scrubber.delta_stored().to_string()),
         ],
+        #[cfg(feature = "runtime-metrics")]
+        scrub_latency_rows(&recorder, metrics, corpus.unrelated().len()),
     );
 }
 
@@ -177,10 +228,20 @@ fn mixed_corpus_roundtrips_end_to_end() {
     let docs = corpus.all();
     let mut scrubber = make_scrubber();
     let mut target_map: TargetMap = HashMap::new();
+    #[cfg(feature = "runtime-metrics")]
+    let recorder = MetricsRecorder::enabled_all();
+    #[cfg(feature = "runtime-metrics")]
+    let mut metrics = recorder.batch();
 
     // Feed everything in the generator's stable order.
     for doc in &docs {
-        store_doc(&mut scrubber, &mut target_map, doc);
+        store_doc(
+            &mut scrubber,
+            &mut target_map,
+            doc,
+            #[cfg(feature = "runtime-metrics")]
+            &mut metrics,
+        );
     }
 
     // Decode every single chunk through its (possibly empty) delta chain and
@@ -206,5 +267,7 @@ fn mixed_corpus_roundtrips_end_to_end() {
             ("total bytes", fmt_size(total_bytes)),
             ("deltas stored", scrubber.delta_stored().to_string()),
         ],
+        #[cfg(feature = "runtime-metrics")]
+        scrub_latency_rows(&recorder, metrics, docs.len()),
     );
 }
