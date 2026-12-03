@@ -108,7 +108,7 @@ fn decode_from_target(
 
 #[test]
 fn similar_group_stores_versions_as_recoverable_deltas() {
-    let corpus = build(42, &Options::default());
+    let corpus = build(42, &Options::standard_corpus(true));
     let group = &corpus.similar_groups()[0];
     let base = &group[0];
     let versions = &group[1..];
@@ -182,7 +182,7 @@ fn similar_group_stores_versions_as_recoverable_deltas() {
 
 #[test]
 fn unrelated_documents_are_stored_raw_and_roundtrip() {
-    let corpus = build(42, &Options::default());
+    let corpus = build(42, &Options::standard_corpus(true));
     let mut scrubber = make_scrubber();
     let mut target_map: TargetMap = HashMap::new();
     #[cfg(feature = "runtime-metrics")]
@@ -223,7 +223,7 @@ fn unrelated_documents_are_stored_raw_and_roundtrip() {
 
 #[test]
 fn mixed_corpus_roundtrips_end_to_end() {
-    let opts = Options::new(4, 4, 256 * 1024, 0.03, false);
+    let opts = Options::standard_corpus(false);
     let corpus = build(42, &opts);
     let docs = corpus.all();
     let mut scrubber = make_scrubber();
