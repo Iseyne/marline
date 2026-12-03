@@ -78,7 +78,7 @@ fn read_all(
 
 #[test]
 fn full_corpus_survives_scrub_roundtrip() {
-    let corpus = build(42, &Options::default());
+    let corpus = build(42, &Options::standard_corpus(true));
     let docs = corpus.all();
 
     #[cfg(feature = "runtime-metrics")]
@@ -156,7 +156,7 @@ fn read_file(
 
 #[test]
 fn edge_case_documents_roundtrip() {
-    let corpus = build(7, &Options::default());
+    let corpus = build(7, &Options::standard_corpus(true));
     let edge: Vec<u8> = corpus.edge_cases().concat();
 
     #[cfg(feature = "runtime-metrics")]
