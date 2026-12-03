@@ -48,11 +48,25 @@ impl Options {
         );
         Self { docs, versions, size, mutate_fraction, edge_cases }
     }
-}
 
-impl Default for Options {
-    fn default() -> Self {
-        Self::new(4, 4, 256 * 1024, 0.03, true)
+    /// Configures the shared e2e corpus, optionally adding boundary-size documents.
+    ///
+    /// Four groups provide independent sets of related documents, each with a
+    /// base and three edited versions. A 256 KiB base spans multiple SBC chunks,
+    /// and a 3% edit fraction keeps versions similar.
+    pub fn standard_corpus(include_edge_cases: bool) -> Self {
+        const GROUPS: usize = 4;
+        const VERSIONS_PER_GROUP: usize = 4;
+        const BASE_SIZE_BYTES: usize = 256 * 1024;
+        const MUTATION_FRACTION: f64 = 0.03;
+
+        Self::new(
+            GROUPS,
+            VERSIONS_PER_GROUP,
+            BASE_SIZE_BYTES,
+            MUTATION_FRACTION,
+            include_edge_cases,
+        )
     }
 }
 
@@ -151,18 +165,17 @@ const EDGE_64K: usize = 64 * 1024;
 const REPEATED_BYTE: u8 = 0xAB;
 
 /// SplitMix64 PRNG for reproducible test data.
-struct SplitMix64 {
-    state: u64,
-}
+struct SplitMix64(u64);
 
 impl SplitMix64 {
     fn new(seed: u64) -> Self {
-        Self { state: seed }
+        Self(seed)
     }
 
     fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(GOLDEN_RATIO_64);
-        let mut z = self.state;
+        let state = self.0.wrapping_add(GOLDEN_RATIO_64);
+        self.0 = state;
+        let mut z = state;
         z = (z ^ (z >> 30)).wrapping_mul(MIX_MULTIPLIER_1);
         z = (z ^ (z >> 27)).wrapping_mul(MIX_MULTIPLIER_2);
         z ^ (z >> 31)
@@ -345,19 +358,21 @@ mod tests {
 
     #[test]
     fn corpus_is_deterministic() {
-        let a = build(7, &Options::default());
-        let b = build(7, &Options::default());
+        let a = build(7, &Options::standard_corpus(true));
+        let b = build(7, &Options::standard_corpus(true));
         assert!(a == b);
     }
 
     #[test]
     fn corpus_differs_by_seed() {
-        assert!(build(7, &Options::default()) != build(8, &Options::default()));
+        assert!(
+            build(7, &Options::standard_corpus(true)) != build(8, &Options::standard_corpus(true))
+        );
     }
 
     #[test]
     fn corpus_has_all_classes() {
-        let c = build(7, &Options::default());
+        let c = build(7, &Options::standard_corpus(true));
         assert!(!c.similar_groups().is_empty());
         assert!(!c.unrelated().is_empty());
         assert!(!c.edge_cases().is_empty());
