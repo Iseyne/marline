@@ -14,25 +14,13 @@
 //! - [`heuristic_index`]: Contains the [`HeuristicInvertedSketchIndex`] with
 //!   heuristic search support.
 //!
-//! # Quick Start
-//!
-//! ```rust
-//! use marline_index::index::store::IndexStorage;
-//! use marline_index::index::{InvertedSketchIndex, SketchIndexApi};
-//! use marline_index::sketch::U32Sketch;
-//!
-//! let storage = IndexStorage::new();
-//! let idx = InvertedSketchIndex::new(storage);
-//!
-//! let sk = U32Sketch::<6>::new([1, 2, 3, 4, 5, 6]);
-//! idx.put(&42_u64, sk).unwrap();
-//! ```
-//!
 //! [`Sketch`]: sketch::Sketch
 //! [`FixedSketch<F, N>`]: sketch::FixedSketch
 //! [`SketchIndexApi`]: index::SketchIndexApi
 //! [`InvertedSketchIndex`]: index::InvertedSketchIndex
 //! [`HeuristicInvertedSketchIndex`]: heuristic_index::HeuristicInvertedSketchIndex
+
+#![doc = include_str!("../README.md")]
 
 pub mod heuristic_index;
 pub mod index;
