@@ -6,6 +6,8 @@
 //! Samples are aggregated in a per-run batch and merged into the recorder once when
 //! that batch is dropped, avoiding shared locks on hot per-chunk paths.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 

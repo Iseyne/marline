@@ -57,17 +57,18 @@ runtime-metrics = ["dep:marline_metrics", "marline_scrub/runtime-metrics"]
 ```rust
 use marline_metrics::{MetricsRecorder, Stage};
 
-fn example(recorder: &MetricsRecorder) {
+let recorder = MetricsRecorder::enabled_all();
+{
     let mut batch = recorder.batch();
 
     let result = batch.measure(Stage::PalantirFingerprintLookup, || {
         lookup_fingerprint()
     });
 
-    // batch объединит собранные измерения при выходе из scope.
-    drop(batch);
-    let _ = result;
+    assert_eq!(result, None);
 }
+
+assert_eq!(recorder.snapshot().stages()[0].count(), 1);
 
 fn lookup_fingerprint() -> Option<u64> {
     None
@@ -89,11 +90,11 @@ fn example(recorder: &MetricsRecorder) -> std::io::Result<()> {
     let result = compress_data();
 
     if let Some(start) = start {
-        // Записываем, даже если настройку стадии изменили после старта таймера.
+        // Записываем измерение, даже если стадию выключили после запуска таймера.
         batch.record_unconditionally(Stage::PalantirCompression, start.elapsed());
     }
 
-    // Явный drop гарантирует merge до возможного snapshot ниже.
+    // Объединяем измерения до получения снимка.
     drop(batch);
     result?;
     Ok(())
@@ -102,6 +103,10 @@ fn example(recorder: &MetricsRecorder) -> std::io::Result<()> {
 fn compress_data() -> std::io::Result<()> {
     Ok(())
 }
+
+let recorder = MetricsRecorder::enabled_all();
+example(&recorder).unwrap();
+assert_eq!(recorder.snapshot().stages()[0].count(), 1);
 ```
 
 Выбор API:
@@ -114,38 +119,34 @@ fn compress_data() -> std::io::Result<()> {
 
 ## 4. Создать recorder, включить стадии и прочитать результаты
 
-Recorder можно клонировать и передавать в scrubber: клоны указывают на одно общее состояние. Пример ниже требует, чтобы зависимость `marline_scrub` была собрана с feature `runtime-metrics` (см. раздел «Подключить crate»).
+Recorder можно клонировать. Клоны используют общее состояние. В
+`marline_scrub` с feature `runtime-metrics` передайте клон через
+`scrubber.with_metrics(recorder.clone())` перед запуском конвейера.
+
+Пример ниже показывает чтение агрегатов после завершения batch.
 
 ```rust
+use std::time::Duration;
+
 use marline_metrics::{MetricsRecorder, Stage};
 
 let recorder = MetricsRecorder::disabled();
 recorder.set_enabled(Stage::SbcHashing, true);
-recorder.set_enabled(Stage::SbcEncoding, true);
-
-// Либо включить все известные стадии:
-// let recorder = MetricsRecorder::enabled_all();
-
-let scrubber = SBCScrubber::new(hasher, clusterer, encoder)
-    .with_metrics(recorder.clone());
-
-// Запустить pipeline с scrubber, затем получить агрегаты.
-let snapshot = recorder.snapshot();
-for metric in snapshot.stages() {
-    println!(
-        "{}: count={}, total={:?}, average={:?}, min={:?}, max={:?}, p99={:?}",
-        metric.stage().as_str(),
-        metric.count(),
-        metric.total(),
-        metric.average(),
-        metric.min(),
-        metric.max(),
-        metric.p99(),
-    );
+{
+    let mut batch = recorder.batch();
+    batch.record(Stage::SbcHashing, Duration::from_millis(2));
 }
+
+let snapshot = recorder.snapshot();
+assert_eq!(snapshot.stages().len(), 1);
+let metric = &snapshot.stages()[0];
+assert_eq!(metric.stage(), Stage::SbcHashing);
+assert_eq!(metric.count(), 1);
+assert_eq!(metric.total(), Duration::from_millis(2));
 ```
 
-В примере `SBCScrubber`, `hasher`, `clusterer` и `encoder` нужно заменить конкретными типами приложения; импортируйте сам `SBCScrubber` из `marline_scrub`.
+Cargo проверяет Rust-примеры этого руководства командой
+`cargo test --doc -p marline_metrics`.
 
 Методы recorder:
 
