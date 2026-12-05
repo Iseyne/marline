@@ -116,28 +116,33 @@ Cargo runs this example with `cargo test --doc -p marline_scrub`.
 | `AronovichHasher` | Similarity-based hash | Medium |
 | `OdessHasher`     | Advanced sketching    | Fast   |
 
-## 📊 Performance
+## 📊 Benchmark and metrics
 
-Marline is designed for high-performance scenarios:
+Run the example benchmark with stage timings enabled:
 
-- **Parallel Processing**: Utilizes Rayon for multi-threaded operations
-- **Memory Efficient**: Optimized data structures for minimal overhead
-- **Zero-Copy**: Where possible, avoids unnecessary data copying
+```bash
+MARLINE_METRICS=1 cargo run --release -p marline --bin marline
+```
 
-Benchmarks show significant improvements in deduplication ratios compared to traditional CDC (Content-Defined Chunking) approaches.
+The example uses a synthetic buffer of 10 MiB of zeros. It writes
+`measurements_2.csv` with timings and deduplication ratios. With
+`MARLINE_METRICS` set, it also writes `stage_metrics.csv` and
+`stage_metrics.json` in the current directory. See the
+[metrics guide](marline_metrics/README.md) for the recorded stages.
 
 ## 🧪 Testing
 
-Run the test suite:
+Build all workspace crates and run the test suite:
 
 ```bash
+cargo build --workspace --all-features
 cargo test --workspace
 ```
 
-Run with output:
+To run only the `marline_scrub` documentation tests, including the Quick Start:
 
 ```bash
-cargo test --workspace -- --nocapture
+cargo test --doc -p marline_scrub
 ```
 
 ## 🤝 Contributing
