@@ -5,7 +5,7 @@
   **Advanced Similarity-Based Chunking for Efficient Data Deduplication**
 
   [![Rust](https://img.shields.io/badge/rust-1.70%2B-orange.svg)](https://www.rust-lang.org/)
-  [![Build Status](https://github.com/yourusername/marline/workflows/Rust/badge.svg)](.github/workflows/rust.yml)
+  [![Build Status](https://github.com/SBC-avangard/marline/workflows/Rust/badge.svg)](.github/workflows/rust.yml)
 
   [Documentation](https://docs.rs/marline) | [Examples](#examples) | [Contributing](#contributing)
 
@@ -30,63 +30,53 @@ Add the following to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-marline_scrub = { git = "https://github.com/yourusername/marline.git" }
-marline_sketcher = { git = "https://github.com/yourusername/marline.git" }
+marline_scrub = { git = "https://github.com/SBC-avangard/marline.git" }
+marline_sketcher = { git = "https://github.com/SBC-avangard/marline.git" }
 chunkfs = { git = "https://github.com/Piletskii-Oleg/chunkfs.git", features = ["chunkers", "hashers"] }
 ```
 
 ## 🚀 Quick Start
 
 ```rust
-use chunkfs::chunkers::{SizeParams, SuperChunker};
+use chunkfs::chunkers::{FastChunker, SizeParams};
 use chunkfs::hashers::Sha256Hasher;
 use chunkfs::FileSystem;
-use marline_scrub::{clusterer, decoder, encoder, hasher};
+use marline_scrub::clusterer::EqClusterer;
+use marline_scrub::decoder::GdeltaDecoder;
+use marline_scrub::encoder::GdeltaEncoder;
 use marline_scrub::{SBCMap, SBCScrubber};
-use marline_sketcher::SBCHash;
+use marline_sketcher::SpeedSketchHasher;
 use std::collections::HashMap;
 
 fn main() -> std::io::Result<()> {
-    // Create sample data
-    let data = vec![10; 1024 * 1024];
-    
-    // Configure chunking parameters
-    let chunk_size = SizeParams::new(2 * 1024, 8 * 1024, 16 * 1024);
-    
-    // Initialize filesystem with SBC scrubber
+    let data = vec![10; 128 * 1024];
+    let chunk_size = SizeParams::new(16 * 1024, 32 * 1024, 64 * 1024);
+    let scrubber = SBCScrubber::new(
+        SpeedSketchHasher::new(),
+        EqClusterer::new(0),
+        GdeltaEncoder::new(false),
+    );
     let mut fs = FileSystem::new_with_scrubber(
-        HashMap::default(),
-        SBCMap::new(decoder::GdeltaDecoder::new(false)),
-        Box::new(SBCScrubber::new(
-            hasher::AronovichHasher,
-            clusterer::GraphClusterer::default(),
-            encoder::GdeltaEncoder::new(false),
-        )),
+        HashMap::new(),
+        SBCMap::new(GdeltaDecoder::new(false)),
+        Box::new(scrubber),
         Sha256Hasher::default(),
     );
-    
-    // Write data to file
-    let mut handle = fs.create_file("file".to_string(), SuperChunker::new(chunk_size))?;
-    fs.write_to_file(&mut handle, &data)?;
-    fs.close_file(handle)?;
-    
-    // Read back and verify
-    let read_handle = fs.open_file_readonly("file")?;
-    let read = fs.read_file_complete(&read_handle)?;
-    
-    // Perform scrubbing and get metrics
-    let cdc_dedup_ratio = fs.cdc_dedup_ratio();
-    let res = fs.scrub().unwrap();
-    let sbc_dedup_ratio = fs.total_dedup_ratio();
-    
-    println!("CDC dedup ratio: {}", cdc_dedup_ratio);
-    println!("SBC dedup ratio: {}", sbc_dedup_ratio);
-    println!("Scrub results: {:?}", res);
-    
-    assert_eq!(read.len(), data.len());
+
+    let mut file = fs.create_file("example".to_string(), FastChunker::new(chunk_size))?;
+    fs.write_to_file(&mut file, &data)?;
+    fs.close_file(file)?;
+
+    fs.scrub()?;
+
+    let file = fs.open_file_readonly("example")?;
+    let restored = fs.read_file_complete(&file)?;
+    assert!(restored == data, "scrub must preserve the file contents");
     Ok(())
 }
 ```
+
+Cargo runs this example with `cargo test --doc -p marline_scrub`.
 
 ## 🏗️ Architecture
 

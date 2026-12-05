@@ -1,3 +1,5 @@
+#![cfg_attr(doctest, doc = include_str!("../../README.md"))]
+
 use crate::decoder::Decoder;
 use marline_sketcher::SBCHash;
 pub use sbc_scrubber::SBCScrubber;
