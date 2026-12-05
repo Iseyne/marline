@@ -1,13 +1,12 @@
 <div align="center">
 
-  # 🧹 Marline
+# 🧹 Marline
 
-  **Advanced Similarity-Based Chunking for Efficient Data Deduplication**
+**Advanced Similarity-Based Chunking for Efficient Data Deduplication**
+[![Rust](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
+[![Build Status](https://github.com/SBC-avangard/marline/workflows/Rust/badge.svg)](.github/workflows/rust.yml)
 
-  [![Rust](https://img.shields.io/badge/rust-1.70%2B-orange.svg)](https://www.rust-lang.org/)
-  [![Build Status](https://github.com/SBC-avangard/marline/workflows/Rust/badge.svg)](.github/workflows/rust.yml)
-
-  [Documentation](https://docs.rs/marline) | [Examples](#examples) | [Contributing](#contributing)
+[Documentation](https://docs.rs/marline) | [Examples](#examples) | [Contributing](#contributing)
 
 </div>
 
@@ -26,7 +25,9 @@ Marline is a high-performance Rust library implementing **Similarity-Based Chunk
 
 ## 📦 Installation
 
-Add the following to your `Cargo.toml`:
+The workspace requires Rust 1.85 or newer because `marline_sketcher` uses Rust 2024. The workspace build with all features and the Quick Start doctest were verified on Rust 1.85.0 on Linux with the locally resolved dependencies.
+
+To use the SBC pipeline from another project, add these dependencies to your `Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -80,51 +81,40 @@ Cargo runs this example with `cargo test --doc -p marline_scrub`.
 
 ## 🏗️ Architecture
 
-Marline is organized into several modular crates:
-
-### [`marline_scrub`](marline_scrub/)
-Core SBC implementation with:
-- **Encoders**: Delta encoding algorithms (Gdelta, Xdelta, Zdelta, Levenshtein)
-- **Decoders**: Corresponding delta decoders
-- **Clusterers**: Graph-based and equality clustering
-- **Scrubber**: Main SBC orchestration logic
-
-### [`marline_sketcher`](marline_sketcher/)
-Similarity detection and hashing:
-- **Aronovich Hasher**: Fast similarity-based hashing
-- **ODESS Hasher**: Advanced sketching algorithm
-- **Broder's Method**: MinHash-based similarity estimation
-
-### [`marline_delta`](marline_delta/)
-Delta encoding utilities and shared components.
-
-### [`marline`](marline/)
-Example applications and benchmarks.
+| Crate                                          | Role                                                                                                           |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| [`marline`](marline/)                          | Example application and benchmark driver.                                                                      |
+| [`marline_scrub`](marline_scrub/)              | SBC pipeline for clustering similar chunks, encoding differences, and restoring data.                          |
+| [`marline_sketcher`](marline_sketcher/)        | Similarity sketches, including Aronovich, Odess, SpeedSketch, and Broder's method.                             |
+| [`marline_index`](marline_index/README.md)     | Sketch-based similarity search with linear and inverted indexes.                                               |
+| [`marline_palantir`](marline_palantir/)        | Palantir pipeline with hierarchical super-features, fingerprint and similarity tables, and benchmark binaries. |
+| [`marline_metrics`](marline_metrics/README.md) | Runtime measurements for instrumented stages.                                                                  |
+| [`marline_delta`](marline_delta/)              | Shared delta-encoding utilities.                                                                               |
 
 ## 🔧 Configuration
 
 ### Encoders
 
-| Encoder | Description | Use Case |
-|---------|-------------|----------|
-| `GdeltaEncoder` | General delta encoding | Most scenarios |
-| `XdeltaEncoder` | Xdelta algorithm | Binary data |
-| `ZdeltaEncoder` | Compressed delta | High compression needs |
-| `LevenshteinEncoder` | Edit distance based | Text data |
+| Encoder              | Description            | Use Case               |
+| -------------------- | ---------------------- | ---------------------- |
+| `GdeltaEncoder`      | General delta encoding | Most scenarios         |
+| `XdeltaEncoder`      | Xdelta algorithm       | Binary data            |
+| `ZdeltaEncoder`      | Compressed delta       | High compression needs |
+| `LevenshteinEncoder` | Edit distance based    | Text data              |
 
 ### Clusterers
 
-| Clusterer | Description | Performance |
-|-----------|-------------|-------------|
-| `GraphClusterer` | Graph-based clustering | High accuracy |
-| `EqClusterer` | Equality-based clustering | Fast, simple |
+| Clusterer        | Description               | Performance   |
+| ---------------- | ------------------------- | ------------- |
+| `GraphClusterer` | Graph-based clustering    | High accuracy |
+| `EqClusterer`    | Equality-based clustering | Fast, simple  |
 
 ### Hashers
 
-| Hasher            | Description | Speed |
-|-------------------|-------------|------|
+| Hasher            | Description           | Speed  |
+| ----------------- | --------------------- | ------ |
 | `AronovichHasher` | Similarity-based hash | Medium |
-| `OdessHasher`     | Advanced sketching | Fast |
+| `OdessHasher`     | Advanced sketching    | Fast   |
 
 ## 📊 Performance
 
@@ -178,8 +168,8 @@ This project is licensed under the Apache 2.0 License - see the [LICENSE](LICENS
 
 <div align="center">
 
-  **Built with ❤️ in Rust**
+**Built with ❤️ in Rust**
 
-  [⬆ Back to top](#-marline)
+[⬆ Back to top](#-marline)
 
 </div>
