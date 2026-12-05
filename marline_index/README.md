@@ -13,13 +13,13 @@ use marline_index::sketch::U32Sketch;
 
 let storage = IndexStorage::new();
 let index = InvertedSketchIndex::new(storage);
-let sketch = U32Sketch::<6>::new([1, 2, 3, 4, 5, 6]).unwrap();
+let sketch = U32Sketch::<6>::new([1, 2, 3, 4, 5, 6]);
 
 index.put(&42_u64, sketch).unwrap();
 assert_eq!(index.get(&sketch).unwrap(), Some(42));
 ```
 
-`FixedSketch::new` sorts its input and returns an error for zero-sized sketches.
+`FixedSketch::new` sorts its input. Cargo checks this example with `cargo test --doc -p marline_index`.
 `SimilarityScore` values can only be created through validated constructors.
 
 `put` inserts a new key and does not update existing entries. `remove` accepts
