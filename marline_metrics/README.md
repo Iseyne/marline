@@ -1,19 +1,20 @@
-# `marline_metrics`: внедрение и использование метрик
+# Marline metrics
 
-`marline_metrics` — общий crate для сбора latency-метрик по стадиям Marline. Он хранит агрегаты вместо отдельных измерений, поэтому стоимость памяти не растёт с количеством обработанных чанков. Измерения сначала накапливаются в локальном `MetricsBatch`, а затем объединяются с recorder при уничтожении batch.
+`marline_metrics` records latency for instrumented stages in Marline. It
+keeps aggregates in a fixed amount of memory. Each `MetricsBatch` collects
+measurements locally and merges them into the recorder when dropped.
 
-Это руководство описывает API crate.
+## Add the dependency
 
-## 1. Подключить crate
-
-Чтобы использовать recorder API отдельно, добавьте `marline_metrics` в `Cargo.toml`:
+To use the recorder on its own, add `marline_metrics` to your `Cargo.toml`:
 
 ```toml
 [dependencies]
 marline_metrics = { path = "../marline_metrics" }
 ```
 
-Чтобы вызывать `SBCScrubber::with_metrics`, включите feature `runtime-metrics` у `marline_scrub`: без неё этот метод и код instrumentation не компилируются. Если instrumentation должна быть включена без отдельного feature в вашем приложении, зависимость можно объявить так:
+Enable the `runtime-metrics` feature on `marline_scrub` to use
+`SBCScrubber::with_metrics`:
 
 ```toml
 [dependencies]
@@ -21,7 +22,8 @@ marline_scrub = { path = "../marline_scrub", features = ["runtime-metrics"] }
 marline_metrics = { path = "../marline_metrics" }
 ```
 
-Если приложение должно собираться и с instrumentation, и без неё, оставьте `marline_scrub` обязательной зависимостью, отключите её default features и подключайте метрики отдельным feature. У `marline_scrub` `runtime-metrics` выключен по умолчанию:
+If your application needs to build with and without instrumentation, expose
+a feature that enables both dependencies' metrics support:
 
 ```toml
 [dependencies]
@@ -33,26 +35,27 @@ default = []
 runtime-metrics = ["dep:marline_metrics", "marline_scrub/runtime-metrics"]
 ```
 
-Код приложения, использующий `MetricsRecorder` или `SBCScrubber::with_metrics`, также нужно оградить `#[cfg(feature = "runtime-metrics")]`, иначе он не соберётся при отключённом feature. Например, workspace-бинарник `marline` включает этот feature по умолчанию, но позволяет выключить его через `--no-default-features`.
+Gate uses of `MetricsRecorder` and `SBCScrubber::with_metrics` with
+`#[cfg(feature = "runtime-metrics")]`. The workspace binary enables this
+feature by default. Pass `--no-default-features` to build it without
+instrumentation.
 
-## 2. Добавить стадию
+## Add a stage
 
-Стадии объявляются в enum `Stage` в `marline_metrics/src/lib.rs`. Для новой стадии нужно:
+Append new variants to the end of `Stage`, update `Stage::ALL` and its
+array length, and assign each variant a stable name in `Stage::as_str()`.
+For example, `MyFeatureLookup` could use `my_pipeline.feature_lookup`.
+Add a test for the name and, where applicable, for recording samples.
 
-1. Добавить вариант в `Stage`.
-2. Добавить его в `Stage::ALL` и увеличить длину массива.
-3. Добавить стабильное имя в `Stage::as_str()`.
-4. Добавить тест на имя и, если нужно, на сбор измерений.
+Variant discriminants index the aggregate array and the enabled-stage
+bitmask. Keep the order of `Stage::ALL` consistent with the discriminants
+and the stage count at or below 64. Stage names appear in CSV and JSON
+exports, so changing a published name requires updating downstream tools
+and data.
 
-Например, новая стадия `MyFeatureLookup` должна получить имя вроде `"my_pipeline.feature_lookup"`.
+## Instrument an operation
 
-**Добавляйте новые варианты в конец enum.** Discriminant используется для индексации массива агрегатов и битовой маски включённых стадий; перестановка существующих вариантов меняет их индексы. Сохраняйте `Stage::ALL` в соответствии с discriminant-ами и ограничивайте количество стадий 64, поскольку recorder использует `u64` как битовую маску.
-
-`Stage::as_str()` — внешний идентификатор стадии в CSV/JSON и отчётах. После публикации его следует считать стабильным: не переименовывайте уже используемые имена без необходимости обновить downstream-инструменты и данные.
-
-## 3. Инструментировать операцию
-
-Для операции, которую удобно передать closure, используйте `MetricsBatch::measure`:
+Use `MetricsBatch::measure` to time an operation that fits in a closure:
 
 ```rust
 use marline_metrics::{MetricsRecorder, Stage};
@@ -75,7 +78,9 @@ fn lookup_fingerprint() -> Option<u64> {
 }
 ```
 
-Если таймер должен охватывать несколько выражений или завершаться после `?`, проверяйте feature/runtime-настройку, снимайте время вручную и записывайте его в batch:
+For a timer that spans several expressions or an operation that may return
+an error, check whether the stage is enabled before starting the timer.
+Record the elapsed time before propagating the result:
 
 ```rust
 use std::time::Instant;
@@ -90,11 +95,11 @@ fn example(recorder: &MetricsRecorder) -> std::io::Result<()> {
     let result = compress_data();
 
     if let Some(start) = start {
-        // Записываем измерение, даже если стадию выключили после запуска таймера.
+        // Record even if the stage was disabled after the timer started.
         batch.record_unconditionally(Stage::PalantirCompression, start.elapsed());
     }
 
-    // Объединяем измерения до получения снимка.
+    // Merge the samples before the caller takes a snapshot.
     drop(batch);
     result?;
     Ok(())
@@ -109,21 +114,22 @@ example(&recorder).unwrap();
 assert_eq!(recorder.snapshot().stages()[0].count(), 1);
 ```
 
-Выбор API:
+Choose the method based on when the stage setting should be checked.
 
-- `measure(stage, operation)` — измеряет closure, если стадия включена при входе; иначе только вызывает её.
-- `record(stage, duration)` — записывает готовую длительность, только если стадия включена непосредственно при записи.
-- `record_unconditionally(stage, duration)` — записывает без повторной проверки. Используйте, если уже приняли решение начать таймер по `is_enabled()`.
+- `measure(stage, operation)` checks the setting when the operation starts. It always runs the operation.
+- `record(stage, duration)` checks the setting when the duration is recorded.
+- `record_unconditionally(stage, duration)` skips the check. Use it when the operation already checked `is_enabled()` before starting the timer.
 
-Для accounting-подобного отчёта заведите отдельную стадию остатка (unattributed), вычисленную как total минус неперекрывающиеся дочерние интервалы.
+To report unattributed time, record a separate stage for the total duration
+minus the sum of non-overlapping child intervals.
 
-## 4. Создать recorder, включить стадии и прочитать результаты
+## Read results
 
-Recorder можно клонировать. Клоны используют общее состояние. В
-`marline_scrub` с feature `runtime-metrics` передайте клон через
-`scrubber.with_metrics(recorder.clone())` перед запуском конвейера.
+Cloned recorders share the same state. With the `runtime-metrics` feature
+enabled, pass a clone to `scrubber.with_metrics(recorder.clone())` before
+running the pipeline.
 
-Пример ниже показывает чтение агрегатов после завершения batch.
+Read the aggregates after the batch has been dropped:
 
 ```rust
 use std::time::Duration;
@@ -145,28 +151,31 @@ assert_eq!(metric.count(), 1);
 assert_eq!(metric.total(), Duration::from_millis(2));
 ```
 
-Cargo проверяет Rust-примеры этого руководства командой
+Cargo checks the Rust examples in this guide with
 `cargo test --doc -p marline_metrics`.
 
-Методы recorder:
-
-| API | Назначение |
+| API | Purpose |
 | --- | --- |
-| `MetricsRecorder::disabled()` | Создать recorder с выключенными стадиями (также поведение `Default`). |
-| `MetricsRecorder::enabled_all()` | Включить все стадии, известные этой версии crate. |
-| `set_enabled(stage, bool)` | Включить/выключить одну стадию, в том числе во время работы. |
-| `set_all_enabled(bool)` | Изменить состояние всех стадий. |
-| `is_enabled(stage)` | Проверить, будут ли начинаться новые измерения. |
-| `batch()` | Создать локальный batch измерений. |
-| `snapshot()` | Получить согласованный снимок накопленных агрегатов. |
-| `clear()` | Очистить агрегаты, не меняя включённые стадии. Batch, созданные до очистки, будут отброшены при последующем `Drop`. |
+| `MetricsRecorder::disabled()` | Create a recorder with all stages disabled. This is also the default. |
+| `MetricsRecorder::enabled_all()` | Enable all stages defined by this crate version. |
+| `set_enabled(stage, bool)` | Toggle one stage, including during a run. |
+| `set_all_enabled(bool)` | Toggle all stages. |
+| `is_enabled(stage)` | Check whether to start a new measurement. |
+| `batch()` | Create a local measurement batch. |
+| `snapshot()` | Read a consistent snapshot of accumulated metrics. |
+| `clear()` | Reset aggregates while keeping the enabled stages. Outstanding batches are discarded when dropped. |
 
-`StageMetrics` предоставляет методы `count()`, `total()`, `average()`, `min()`, `max()` и приближённые `p50()`, `p90()`, `p99()`. Перцентили — верхние границы bucket-ов гистограммы с фиксированной памятью.
+`StageMetrics` exposes `count()`, `total()`, `average()`, `min()`, `max()`
+and approximate `p50()`, `p90()` and `p99()` values. Percentiles use the
+upper bounds of a fixed-size histogram's buckets.
 
-При одном измерении приложение `marline` выводит его длительность в консоли, оставляет поля перцентилей пустыми в `stage_metrics.csv` и записывает в них `null` в `stage_metrics.json`.
+A snapshot includes only stages with recorded samples. Drop outstanding
+batches before calling `snapshot()` to include their samples. After
+`clear()`, batches created before the reset no longer contribute samples.
+New batches aggregate as usual.
 
-Batch сливает локальные агрегаты в recorder в `Drop`. Если snapshot нужен сразу после вызова, уничтожьте batch явно через `drop(batch)` до `snapshot()`. Snapshot содержит только стадии, для которых записано хотя бы одно измерение.
-
-`clear()` инвалидирует уже созданные batch: их локальные samples не попадут обратно в очищенный recorder. Batch, созданный после очистки, агрегирует данные как обычно.
-
-Для бинарника workspace можно отключить recorder вместе со всем instrumentation командой `cargo run -p marline --no-default-features`. По умолчанию пакет `marline` включает `runtime-metrics`, но сбор самих samples включается только переменной окружения `MARLINE_METRICS`.
+The `marline` binary records samples when `MARLINE_METRICS` is set. For a
+stage with one sample, it prints the measured duration, leaves the
+percentile fields blank in `stage_metrics.csv` and writes `null` in
+`stage_metrics.json`. To compile the binary without instrumentation, use
+`cargo run -p marline --no-default-features`.
