@@ -6,7 +6,7 @@
 [![Rust](https://img.shields.io/badge/rust-1.85%2B-orange.svg)](https://www.rust-lang.org/)
 [![Build Status](https://github.com/SBC-avangard/marline/workflows/Rust/badge.svg)](.github/workflows/rust.yml)
 
-[Documentation](https://docs.rs/marline) | [Examples](#examples) | [Contributing](#contributing)
+[Documentation](https://docs.rs/marline) | [Quick Start](#quick-start) | [Contributing](#contributing)
 
 </div>
 
@@ -36,7 +36,7 @@ marline_sketcher = { git = "https://github.com/SBC-avangard/marline.git" }
 chunkfs = { git = "https://github.com/Piletskii-Oleg/chunkfs.git", features = ["chunkers", "hashers"] }
 ```
 
-## 🚀 Quick Start
+## Quick Start
 
 ```rust
 use chunkfs::chunkers::{FastChunker, SizeParams};
@@ -111,10 +111,11 @@ Cargo runs this example with `cargo test --doc -p marline_scrub`.
 
 ### Hashers
 
-| Hasher            | Description           | Speed  |
-| ----------------- | --------------------- | ------ |
-| `AronovichHasher` | Similarity-based hash | Medium |
-| `OdessHasher`     | Advanced sketching    | Fast   |
+| Hasher              | Description                            |
+| ------------------- | -------------------------------------- |
+| `AronovichHasher`   | Similarity-based hash                  |
+| `OdessHasher`       | Sketching with content-defined sampling |
+| `SpeedSketchHasher` | Similarity sketch used in Quick Start  |
 
 ## 📊 Benchmark and metrics
 
@@ -145,7 +146,7 @@ To run only the `marline_scrub` documentation tests, including the Quick Start:
 cargo test --doc -p marline_scrub
 ```
 
-## 🤝 Contributing
+## Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request.
 
