@@ -509,7 +509,7 @@ pub struct Chunk {
 ///
 /// ```no_run
 /// use std::fs;
-/// use marline_palantir::fastcdc;
+/// use marline_cdc::fastcdc;
 /// let contents = fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/test/fixtures/SekienAkashita.jpg")).unwrap();
 /// let chunker = fastcdc::FastCDC::new(&contents, 8192, 16384, 65535);
 /// for (chunk, _features) in chunker {
@@ -720,7 +720,7 @@ pub struct ChunkData {
 ///
 /// ```no_run
 /// # use std::fs::File;
-/// use marline_palantir::fastcdc::StreamCDC;
+/// use marline_cdc::fastcdc::StreamCDC;
 /// let source = File::open(concat!(env!("CARGO_MANIFEST_DIR"), "/test/fixtures/SekienAkashita.jpg")).unwrap();
 /// let chunker = StreamCDC::new(source, 4096, 16384, 65535);
 /// for result in chunker {
@@ -864,7 +864,7 @@ impl<R: Read> StreamCDC<R> {
         if self.length == 0 {
             Err(Error::Empty)
         } else {
-            let (hash, count, _) = cut_gear(
+            let (hash, count, features) = cut_gear(
                 &self.buffer[..self.length],
                 self.min_size,
                 self.avg_size,
@@ -882,8 +882,7 @@ impl<R: Read> StreamCDC<R> {
                 let offset = self.processed;
                 self.processed += count as u64;
                 let data = self.drain_bytes(count)?;
-                let rf = [0; 12];
-                Ok((ChunkData { hash, offset, length: count, data }, rf))
+                Ok((ChunkData { hash, offset, length: count, data }, features))
             }
         }
     }
@@ -985,6 +984,63 @@ mod tests {
                     chunk.offset
                 );
             }
+        }
+    }
+
+    #[test]
+    fn test_stream_features_match_slice_and_two_pass() {
+        let mut seed = 0x12345678u32;
+        let mut data = vec![0u8; 1 << 20];
+        for b in data.iter_mut() {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *b = (seed >> 16) as u8;
+        }
+
+        for &(min_size, avg_size, max_size) in
+            &[(512usize, 1024, 2048), (4096, 8192, 16384), (131072, 262144, 524288)]
+        {
+            // End of the last compared pair. `zip` stops at the shorter iterator, so
+            // reaching `data.len()` proves neither chunker stopped early; extra stream
+            // chunks are checked after the loop.
+            let mut compared_end = 0;
+            // Guards against the stream chunker returning placeholder features.
+            let mut has_nonzero = false;
+
+            let slice = FastCDC::new(&data, min_size, avg_size, max_size);
+            let mut stream = StreamCDC::new(&data[..], min_size, avg_size, max_size);
+            for ((slice_chunk, slice_feat), stream_result) in slice.zip(stream.by_ref()) {
+                let (stream_chunk, stream_feat) = stream_result.unwrap();
+                let offset = slice_chunk.offset;
+                assert_eq!(
+                    offset as u64, stream_chunk.offset,
+                    "offset mismatch at offset {offset} (min={min_size})"
+                );
+                assert_eq!(
+                    slice_chunk.length, stream_chunk.length,
+                    "length mismatch at offset {offset} (min={min_size})"
+                );
+                assert!(
+                    slice_feat == stream_feat,
+                    "stream features differ from slice at offset {offset} (min={min_size})"
+                );
+                assert!(
+                    stream_feat == collect_raw_features(&stream_chunk.data, min_size),
+                    "stream features differ from two-pass at offset {offset} (min={min_size})"
+                );
+                has_nonzero |= stream_feat != [0u32; 12];
+                compared_end = offset + slice_chunk.length;
+            }
+
+            assert_eq!(
+                compared_end,
+                data.len(),
+                "slice and stream chunks do not cover the whole input (min={min_size})"
+            );
+            assert!(
+                stream.next().is_none(),
+                "stream yielded extra chunks after the slice ended (min={min_size})"
+            );
+            assert!(has_nonzero, "stream features must not all be zero (min={min_size})");
         }
     }
 
