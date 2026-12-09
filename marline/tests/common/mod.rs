@@ -1,16 +1,9 @@
 //! Deterministic dataset generator for end-to-end tests.
 //!
-//! The corpus is built from a fixed seed: the same seed always yields the same
-//! bytes. It covers the data classes relevant to deduplication / delta
-//! compression: exact duplicates, near-duplicates (versions with edits),
-//! unrelated documents, and boundary sizes. Pipeline-agnostic: works for both
-//! SBC and Palantir.
+//! The same seed and options produce the same bytes. The corpus covers exact
+//! duplicates, edited versions, unrelated documents, and boundary sizes.
 
-/// Corpus options.
-///
-/// Fields are private so the generator invariants (non-zero sizes, a bounded
-/// mutation fraction) cannot be broken after construction; build a validated
-/// instance with [`Options::new`].
+/// Configuration for generating the test corpus.
 #[derive(Clone, PartialEq)]
 pub struct Options {
     /// Number of logical documents (groups of similar content).
@@ -30,8 +23,7 @@ impl Options {
     ///
     /// # Panics
     ///
-    /// Panics if `docs` or `versions` is zero, if `size` is zero, or if
-    /// `mutate_fraction` is not a finite value in `0.0..=1.0`.
+    /// Panics if any argument is invalid.
     pub fn new(
         docs: usize,
         versions: usize,
