@@ -97,13 +97,7 @@ fn decode_from_target(
 
     let root_data = target_map.get(&cursor).expect("terminal base chunk must be stored raw");
     let delta = target_map.get(&hash).expect("delta chunk must be stored");
-    if delta.len() < 16 {
-        // gdelta passes chunks shorter than one word through as raw bytes yet
-        // Palantir still records them in `delta_bases`.
-        delta.clone()
-    } else {
-        GdeltaDecoder::new(false).decode_chunk(root_data.clone(), delta)
-    }
+    GdeltaDecoder::new(true).decode_chunk(root_data.clone(), delta)
 }
 
 #[test]
