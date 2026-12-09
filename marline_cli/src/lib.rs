@@ -2,13 +2,15 @@
 
 use std::path::PathBuf;
 
-use clap::{Parser, ValueEnum};
+use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum};
 
 /// Benchmark regime.
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub enum Regime {
     Regime1,
     Regime2,
+    /// Original full-tree benchmark over the Linux 3.x to 4.x version chain.
+    ReleaseChain,
 }
 
 /// Delta encoder kind accepted on the command line.
@@ -94,7 +96,17 @@ pub struct Cli {
 
 /// Parses the command line into [`Cli`].
 pub fn parse_cli() -> Cli {
-    Cli::parse()
+    let matches = Cli::command().get_matches();
+    let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+    if matches!(cli.regime, Regime::ReleaseChain)
+        && matches.value_source("root") == Some(clap::parser::ValueSource::DefaultValue)
+    {
+        cli.root = std::env::var_os("MARLINE_DATA_DIR").map_or_else(
+            || std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default().join(".marline"),
+            PathBuf::from,
+        );
+    }
+    cli
 }
 
 fn parse_seed(raw: &str) -> Result<u64, String> {

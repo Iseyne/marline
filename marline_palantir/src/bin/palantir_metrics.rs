@@ -30,6 +30,9 @@ const ALL_VERSIONS: [&str; 15] = [
     "6.6.21", "6.6.28", "6.6-dup",
 ];
 
+const RELEASE_CHAIN: [&str; 9] =
+    ["3.4.5", "3.4.6", "3.6.6", "3.8.7", "3.10.8", "3.12.9", "3.14.79", "3.16.85", "4.4.302"];
+
 const DEFAULT_WINDOWS: [(&str, &str); 14] = [
     ("4.19", "5.4"),
     ("5.4", "5.10"),
@@ -130,6 +133,7 @@ fn build_search_configs(cli: &Cli) -> Vec<SearchConfig> {
 enum CaseKind {
     Window { a: String, b: String },
     Slices { versions: Vec<String> },
+    ReleaseChain,
 }
 
 struct Case {
@@ -139,6 +143,12 @@ struct Case {
 
 fn resolve_cases(cli: &Cli) -> Result<Vec<Case>, Box<dyn Error>> {
     match cli.regime {
+        Regime::ReleaseChain => {
+            if !cli.versions.is_empty() || !cli.windows.is_empty() {
+                return Err("release-chain uses a fixed set of kernel versions".into());
+            }
+            Ok(vec![Case { label: "release-chain".into(), kind: CaseKind::ReleaseChain }])
+        }
         Regime::Regime2 => {
             let versions: Vec<String> = if cli.versions.is_empty() {
                 ALL_VERSIONS.iter().map(|v| (*v).to_string()).collect()
@@ -177,8 +187,73 @@ fn resolve_cases(cli: &Cli) -> Result<Vec<Case>, Box<dyn Error>> {
     }
 }
 
+fn print_dataset_size(version: &str, paths: &[PathBuf]) -> io::Result<()> {
+    let bytes = paths
+        .iter()
+        .try_fold(0, |total, path| fs::metadata(path).map(|metadata| total + metadata.len()))?;
+    eprintln!("  {version}: {} files, {:.2} MiB", paths.len(), bytes as f64 / MIB);
+    Ok(())
+}
+
+fn kernel_archive_url(version: &str) -> String {
+    let major = version.split('.').next().expect("kernel version has a major number");
+    format!("https://cdn.kernel.org/pub/linux/kernel/v{major}.x/linux-{version}.tar.xz")
+}
+
+fn load_release_chain(
+    root: &Path,
+    no_extract: bool,
+) -> Result<Vec<(String, PathBuf)>, Box<dyn Error>> {
+    RELEASE_CHAIN
+        .iter()
+        .map(|&version| {
+            let name = format!("linux-{version}");
+            let dir = root.join(&name);
+            if !dir.is_dir() {
+                if no_extract {
+                    return Err(format!("kernel directory is missing: {}", dir.display()).into());
+                }
+                fs::create_dir_all(root)?;
+                let archive = root.join(format!("{name}.tar.xz"));
+                let status = Command::new("curl")
+                    .args(["--fail", "--location", "--silent", "--show-error"])
+                    .arg(kernel_archive_url(version))
+                    .arg("--output")
+                    .arg(&archive)
+                    .status()?;
+                if !status.success() {
+                    return Err(format!("download failed for {name}").into());
+                }
+                // Extract to a staging directory so a failed run cannot leave a
+                // partial tree that would be reused by the next run.
+                let staging = root.join(format!(".{name}-{}", std::process::id()));
+                fs::create_dir(&staging)?;
+                let result = (|| -> Result<(), Box<dyn Error>> {
+                    let status = Command::new("tar")
+                        .arg("-xf")
+                        .arg(&archive)
+                        .arg("-C")
+                        .arg(&staging)
+                        .status()?;
+                    if !status.success() {
+                        return Err(format!("extraction failed for {name}").into());
+                    }
+                    fs::rename(staging.join(&name), &dir)?;
+                    Ok(())
+                })();
+                let cleanup = fs::remove_dir_all(&staging);
+                result?;
+                cleanup?;
+                fs::remove_file(archive)?;
+            }
+            Ok((version.to_string(), dir))
+        })
+        .collect()
+}
+
 fn materialize(case: &Case, cli: &Cli) -> Result<Vec<(String, PathBuf)>, Box<dyn Error>> {
     match &case.kind {
+        CaseKind::ReleaseChain => load_release_chain(&cli.root, cli.no_extract),
         CaseKind::Window { a, b } => {
             if !cli.no_extract {
                 let script = cli.root.join("extract_to_work.sh");
@@ -232,7 +307,35 @@ impl<const N: usize> Scrub<[u8; 32], Db, [u8; 32], HashMap<[u8; 32], Vec<u8>>>
     }
 }
 
+// Read a version as one logical input, keeping just the current file open.
+struct KernelReader {
+    paths: std::vec::IntoIter<PathBuf>,
+    current: Option<io::BufReader<fs::File>>,
+}
+
+impl io::Read for KernelReader {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            if let Some(file) = &mut self.current {
+                let read = file.read(buffer)?;
+                if read != 0 {
+                    return Ok(read);
+                }
+            }
+
+            let Some(path) = self.paths.next() else {
+                return Ok(0);
+            };
+            self.current = Some(io::BufReader::new(fs::File::open(path)?));
+        }
+    }
+}
+
 struct RunParams {
+    concatenate_versions: bool,
     sampling_rate: u64,
     cdc_min: usize,
     cdc_avg: usize,
@@ -321,13 +424,23 @@ fn run_timeline<const N: usize>(
         walk_files(dir, &mut files)?;
         files.sort();
 
-        for path in &files {
-            orig_bytes += fs::metadata(path)?.len();
-            let name = format!("{version}|{}", path.display());
-            let mut handle = fs.create_file(name, FastChunker::new(sizes))?;
-            let mut reader = io::BufReader::new(fs::File::open(path)?);
+        if params.concatenate_versions {
+            for path in &files {
+                orig_bytes += fs::metadata(path)?.len();
+            }
+            let mut reader = KernelReader { paths: files.into_iter(), current: None };
+            let mut handle = fs.create_file(format!("linux-{version}"), FastChunker::new(sizes))?;
             fs.write_from_stream(&mut handle, &mut reader)?;
             fs.close_file(handle)?;
+        } else {
+            for path in &files {
+                orig_bytes += fs::metadata(path)?.len();
+                let name = format!("{version}|{}", path.display());
+                let mut handle = fs.create_file(name, FastChunker::new(sizes))?;
+                let mut reader = io::BufReader::new(fs::File::open(path)?);
+                fs.write_from_stream(&mut handle, &mut reader)?;
+                fs.close_file(handle)?;
+            }
         }
 
         for (hash, container) in fs.storage_iterator() {
@@ -477,10 +590,12 @@ fn build_row(
     let versions: Vec<String> = match &case.kind {
         CaseKind::Window { a, b } => vec![a.clone(), b.clone()],
         CaseKind::Slices { versions } => versions.clone(),
+        CaseKind::ReleaseChain => RELEASE_CHAIN.iter().map(|version| version.to_string()).collect(),
     };
     let regime = match cli.regime {
         Regime::Regime1 => "regime1",
         Regime::Regime2 => "regime2",
+        Regime::ReleaseChain => "release-chain",
     };
     Row {
         regime: regime.to_string(),
@@ -532,6 +647,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut writer = csv::Writer::from_path(&cli.out)?;
 
     let params = RunParams {
+        concatenate_versions: matches!(cli.regime, Regime::ReleaseChain),
         sampling_rate: cli.sampling_rate,
         cdc_min: cli.cdc_min,
         cdc_avg: cli.cdc_avg,
@@ -551,19 +667,48 @@ fn main() -> Result<(), Box<dyn Error>> {
     for case in &cases {
         let version_dirs = materialize(case, &cli)?;
         eprintln!("== case {} ==", case.label);
+        if matches!(case.kind, CaseKind::ReleaseChain) {
+            for (version, dir) in &version_dirs {
+                let mut paths = Vec::new();
+                walk_files(dir, &mut paths)?;
+                print_dataset_size(version, &paths)?;
+            }
+        }
+        eprintln!(
+            "{:<8} {:<24} {:<29} {:>10} {:>12} {:>10} {:>12} {:>12} {:>10} {:>10} {:>8}",
+            "encoder",
+            "tier",
+            "search_cfg",
+            "cdc",
+            "total_dedup",
+            "gain",
+            "stored_mb",
+            "orig_mb",
+            "elapsed_s",
+            "mbps",
+            "deltas"
+        );
         for tier in &tiers {
             for encoder in &cli.encoders {
                 for sc in &search_configs {
                     let outcome = run_for_tier(tier, &params, sc, *encoder, &version_dirs)?;
                     let row = build_row(&cli, case, tier, *encoder, sc, &outcome);
                     eprintln!(
-                    "  {:<7} {:<16} cdc={:.4} total={:.4} gain={:+.4} stored_mb={:.3} elapsed_s={:.2} mbps={:.2} deltas={}",
+                    "{:<8} {:<24} {:<29} {:>10.4} {:>12.4} {:>+10.4} {:>12.3} {:>12.3} {:>10.2} {:>10.2} {:>8}",
                     row.encoder,
                     tier.name,
+                    format!(
+                        "mj={:.2} df={} rf={} fp={}",
+                        sc.min_jaccard.unwrap_or(-1.0),
+                        sc.max_df.map_or(-1, |value| value as i64),
+                        u8::from(sc.rare_first),
+                        sc.fp_metric_threshold.map_or(-1, i16::from),
+                    ),
                     row.cdc_ratio,
                     row.total_dedup,
                     row.delta_gain,
                     row.stored_mb,
+                    row.orig_mb,
                     row.elapsed_s,
                     row.mbps,
                     row.delta_stored,
@@ -577,4 +722,24 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     eprintln!("wrote {}", cli.out.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_release_chain_uses_kernel_major_in_archive_urls() {
+        assert_eq!(RELEASE_CHAIN.len(), 9);
+        assert_eq!(RELEASE_CHAIN.first(), Some(&"3.4.5"));
+        assert_eq!(RELEASE_CHAIN.last(), Some(&"4.4.302"));
+        assert_eq!(
+            kernel_archive_url("3.4.5"),
+            "https://cdn.kernel.org/pub/linux/kernel/v3.x/linux-3.4.5.tar.xz"
+        );
+        assert_eq!(
+            kernel_archive_url("4.4.302"),
+            "https://cdn.kernel.org/pub/linux/kernel/v4.x/linux-4.4.302.tar.xz"
+        );
+    }
 }
