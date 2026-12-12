@@ -65,7 +65,7 @@ pub enum IndexType {
     /// # Ejemplo
     ///
     /// ```
-    /// use marline_sketcher::odess_hasher::{IndexType, SuperFeatureConfig};
+    /// use marline_sketcher::odess_hasher::{IndexType, SuperFeatureConfig, SUPER_FEATURES_NUM};
     ///
     /// let config = SuperFeatureConfig::new(2, SUPER_FEATURES_NUM);
     /// let index_type = IndexType::SuperFeatured(config);
