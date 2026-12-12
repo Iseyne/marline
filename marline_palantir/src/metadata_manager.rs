@@ -26,11 +26,19 @@ impl<H: ChunkHash + Send + Sync, const N: usize> MetadataManager<H, N> {
         lifecycle_configs: [LifecycleTierConfig; N],
         search_config: &SearchConfig,
     ) -> Self {
+        assert!(
+            tier_config.tier_list().iter().all(|&tier| tier != 0),
+            "tier_list must contain no zeros: {:?}",
+            tier_config.tier_list()
+        );
         let features_num = if let Some(fn_val) = tier_config.features_num() {
             fn_val
         } else {
-            lcm_vec(tier_config.tier_list()).expect("tier_list LCM overflow") as usize
+            lcm_vec(tier_config.tier_list())
+                .expect("tier_list must be non-empty, contain no zeros, and have no LCM overflow")
+                as usize
         };
+        assert!(features_num > 0, "features_num must be > 0");
         let sf_counts: [usize; N] =
             std::array::from_fn(|i| features_num / tier_config.tier_list()[i] as usize);
         let sf_tables: [AnySFTable<H>; N] = std::array::from_fn(|i| {

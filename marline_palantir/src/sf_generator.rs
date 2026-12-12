@@ -1,5 +1,5 @@
 use crate::types::{Chunk, SuperFeature};
-use crate::utils::lcm_vec;
+use crate::utils::{deterministic_coefficients, lcm_vec, DEFAULT_SEED};
 use crate::GEAR;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hasher};
@@ -46,37 +46,45 @@ pub struct PalantirHasher {
 }
 
 impl PalantirHasher {
-    /// Creates a new `PalantirHasher`.
-    ///
-    /// The number of raw features is the least common multiple of all tier
-    /// sizes.  Random linear coefficients are generated for each feature
-    /// position.
+    /// Creates a new `PalantirHasher` with a fixed seed.
     ///
     /// # Panics
     ///
-    /// Panics if `lcm_vec(&tier_list)` overflows (i.e., the product of tier
-    /// sizes exceeds `u32::MAX`).
-    ///
-    /// # Arguments
-    /// * `sampling_rate` — Number of trailing-zero bits required on the
-    ///   gear-hash fingerprint to trigger feature extraction.
-    /// * `tier_list` — Group sizes for each tier (e.g., `vec![4, 3, 2]`).
+    /// Panics if `sampling_rate >= 64`, `tier_list` is empty or contains a
+    /// zero, or `lcm_vec(&tier_list)` overflows.
     pub fn new(sampling_rate: u64, tier_list: Vec<u32>) -> Self {
-        assert!(sampling_rate <= 64);
-        let features_num = lcm_vec(&tier_list).unwrap() as usize;
-        let mut linear_coefficients = Vec::with_capacity(features_num);
-        for _ in 0..features_num {
-            linear_coefficients.push(rand::random());
-        }
-        Self { sampling_rate, linear_coefficients, tier_list, features_num }
+        Self::with_seed(sampling_rate, tier_list, DEFAULT_SEED)
     }
 
-    /// Dynamic override number of features per chunk
+    /// Like [`PalantirHasher::new`], but with an explicit seed.
+    pub fn with_seed(sampling_rate: u64, tier_list: Vec<u32>, seed: u64) -> Self {
+        let features_num = lcm_vec(&tier_list).unwrap_or_else(|| {
+            panic!(
+                "tier_list must be non-empty, contain no zeros, and have no LCM overflow: {tier_list:?}"
+            )
+        }) as usize;
+        Self::with_features_num_and_seed(sampling_rate, tier_list, features_num, seed)
+    }
+
+    /// Dynamic override number of features per chunk.
     pub fn with_features_num(sampling_rate: u64, tier_list: Vec<u32>, features_num: usize) -> Self {
-        let mut linear_coefficients = Vec::with_capacity(features_num);
-        for _ in 0..features_num {
-            linear_coefficients.push(rand::random());
-        }
+        Self::with_features_num_and_seed(sampling_rate, tier_list, features_num, DEFAULT_SEED)
+    }
+
+    pub fn with_features_num_and_seed(
+        sampling_rate: u64,
+        tier_list: Vec<u32>,
+        features_num: usize,
+        seed: u64,
+    ) -> Self {
+        assert!(sampling_rate < 64, "sampling_rate must be < 64, got {sampling_rate}");
+        assert!(!tier_list.is_empty(), "tier_list must not be empty");
+        assert!(
+            tier_list.iter().all(|&tier| tier != 0),
+            "tier_list must contain no zeros: {tier_list:?}"
+        );
+        assert!(features_num > 0, "features_num must be > 0");
+        let linear_coefficients = deterministic_coefficients(features_num, seed);
         Self { sampling_rate, linear_coefficients, tier_list, features_num }
     }
 }
