@@ -1,8 +1,12 @@
 use crate::types::{Chunk, SuperFeature};
-use crate::utils::{deterministic_coefficients, lcm_vec, DEFAULT_SEED};
+use crate::utils::lcm_vec;
 use crate::GEAR;
+use marline_utils::splitmix64_coefficients;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hasher};
+
+// Keeps coefficients compatible across independently created default hashers.
+const DEFAULT_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 
 /// Generates a set of [`SuperFeature`] values from a [`Chunk`].
 ///
@@ -56,7 +60,7 @@ impl PalantirHasher {
         Self::with_seed(sampling_rate, tier_list, DEFAULT_SEED)
     }
 
-    /// Like [`PalantirHasher::new`], but with an explicit seed.
+    /// Creates a hasher with an explicit seed and the validation of [Self::new].
     pub fn with_seed(sampling_rate: u64, tier_list: Vec<u32>, seed: u64) -> Self {
         let features_num = lcm_vec(&tier_list).unwrap_or_else(|| {
             panic!(
@@ -66,25 +70,38 @@ impl PalantirHasher {
         Self::with_features_num_and_seed(sampling_rate, tier_list, features_num, seed)
     }
 
-    /// Dynamic override number of features per chunk.
+    /// Creates a hasher with a fixed seed and an explicit raw feature count.
+    /// See [Self::with_features_num_and_seed] for validation.
     pub fn with_features_num(sampling_rate: u64, tier_list: Vec<u32>, features_num: usize) -> Self {
         Self::with_features_num_and_seed(sampling_rate, tier_list, features_num, DEFAULT_SEED)
     }
 
+    /// Creates a hasher with an explicit raw feature count and coefficient seed.
+    ///
+    /// The sampling rate is the number of zero bits required by the sampling mask.
+    /// Each tier specifies a group size for the raw features.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the sampling rate is 64 or greater, the tier list is empty or contains
+    /// a zero, or the feature count is zero.
     pub fn with_features_num_and_seed(
         sampling_rate: u64,
         tier_list: Vec<u32>,
         features_num: usize,
         seed: u64,
     ) -> Self {
-        assert!(sampling_rate < 64, "sampling_rate must be < 64, got {sampling_rate}");
+        assert!(
+            sampling_rate < u64::BITS.into(),
+            "sampling_rate must be < 64, got {sampling_rate}"
+        );
         assert!(!tier_list.is_empty(), "tier_list must not be empty");
         assert!(
             tier_list.iter().all(|&tier| tier != 0),
             "tier_list must contain no zeros: {tier_list:?}"
         );
         assert!(features_num > 0, "features_num must be > 0");
-        let linear_coefficients = deterministic_coefficients(features_num, seed);
+        let linear_coefficients = splitmix64_coefficients(features_num, seed);
         Self { sampling_rate, linear_coefficients, tier_list, features_num }
     }
 }

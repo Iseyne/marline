@@ -6,4 +6,5 @@ edition = "2024"
 [dependencies]
 
 marline_delta = { path = "../marline_delta" }
+marline_utils = { path = "../marline_utils" }
 rand = "0.10.1"

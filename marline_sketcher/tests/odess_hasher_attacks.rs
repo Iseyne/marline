@@ -1,11 +1,11 @@
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
 use marline_sketcher::odess_hasher::{IndexType, SuperFeatureConfig};
 use marline_sketcher::{OdessHash, OdessHasher, SBCHash, SBCHasher};
 
 fn sample(len: usize) -> Vec<u8> {
+    // The fixed nonzero seed reproduces the input. Xorshift would leave zero unchanged.
+    const FIXTURE_SEED: u64 = 0xD1B5_4A32_D192_ED03;
     let mut v = Vec::with_capacity(len);
-    let mut x: u64 = 0xD1B5_4A32_D192_ED03;
+    let mut x = FIXTURE_SEED;
     for _ in 0..len {
         x ^= x << 13;
         x ^= x >> 7;
@@ -34,30 +34,19 @@ fn odess_hash_default_has_fixed_length() {
 }
 
 #[test]
-fn odess_hash_default_next_and_last_must_not_panic() {
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let h = OdessHash::default();
-        let _ = h.next_hash();
-        let _ = h.last_hash();
-    }));
-    assert!(outcome.is_ok(), "next_hash/last_hash on empty hash panicked");
+fn test_default_hash_round_trips_through_next_and_last() {
+    let h = OdessHash::default();
+    assert_eq!(h.next_hash().last_hash(), h);
 }
 
 #[test]
-fn next_hash_preserves_vector_length() {
-    let h = OdessHasher::default().calculate_hash(&sample(2048));
-    let n = h.next_hash();
-    assert_eq!(n.as_slice().len(), h.as_slice().len(), "next_hash changed the vector length");
+#[should_panic(expected = "sampling_rate must be < 64")]
+fn test_sampling_rate_64_is_rejected_by_constructor() {
+    OdessHasher::new(64, IndexType::RawFeatured(6));
 }
 
 #[test]
-fn diag_odess_sampling_rate_64_behaviour() {
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let h = OdessHasher::new(64, IndexType::SuperFeatured(SuperFeatureConfig::new(2, 6)));
-        h.calculate_hash(&sample(8192)).as_slice().len()
-    }));
-    match outcome {
-        Ok(n) => println!("DIAG Odess: rate=64 ACCEPTED, {n} features"),
-        Err(_) => println!("DIAG Odess: rate=64 PANICKED"),
-    }
+#[should_panic(expected = "feature count overflow")]
+fn test_feature_count_overflow_is_rejected_by_constructor() {
+    OdessHasher::new(7, IndexType::SuperFeatured(SuperFeatureConfig::new(usize::MAX, 2)));
 }
