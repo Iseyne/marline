@@ -1,6 +1,6 @@
 // End-to-end SBC pipeline tests over the synthetic corpus from `common`.
 //
-// Mirrors the production config used by `marline/src/main.rs`: FastCDC chunking,
+// Exercises the same pipeline components as `marline/src/main.rs`: FastCDC chunking,
 // SpeedSketch similarity hashing, exact clustering and Gdelta delta encoding.
 mod common;
 
@@ -12,9 +12,8 @@ use common::{build, fmt_size, report, Options};
 use marline_metrics::{MetricsRecorder, Stage};
 use marline_scrub::clusterer::EqClusterer;
 use marline_scrub::decoder::GdeltaDecoder;
-use marline_scrub::encoder::GdeltaEncoder;
 use marline_scrub::{SBCKey, SBCMap, SBCScrubber};
-use marline_sketcher::{SpeedSketchHash, SpeedSketchHasher};
+use marline_sketcher::{SpeedSketchConfig, SpeedSketchHash};
 use std::collections::HashMap;
 
 /// Concrete key type: CDC hash -> similarity key.
@@ -22,17 +21,23 @@ type SketcherKey = SBCKey<SpeedSketchHash>;
 /// Deduplication DB: chunk hash -> container holding an SBC key.
 type ChunkDb = HashMap<[u8; 32], DataContainer<SketcherKey>>;
 
-/// Min/avg/max chunk sizes (bytes), mirroring `marline/src/main.rs`.
+/// Min/avg/max chunk sizes (bytes) for the test corpus.
 const CHUNK_MIN: usize = 16 * 1024;
 const CHUNK_AVG: usize = 32 * 1024;
 const CHUNK_MAX: usize = 64 * 1024;
 
-/// Creates a filesystem with the same SBC pipeline as `marline/src/main.rs`.
+// SpeedSketch parameters match the example in the root README.
+const FEATURE_POPCOUNT: u32 = 8;
+const BLOOM_POPCOUNT: u32 = 5;
+const MASK_SEED: u64 = 12_345;
+
+/// Creates a filesystem with a shared sketch configuration for hashing and delta encoding.
 fn make_fs(
     #[cfg(feature = "runtime-metrics")] metrics: &MetricsRecorder,
 ) -> FileSystem<ChunkDb, [u8; 32], SketcherKey, SBCMap<GdeltaDecoder, SpeedSketchHash>> {
-    let scrubber =
-        SBCScrubber::new(SpeedSketchHasher::new(), EqClusterer::new(0), GdeltaEncoder::new(false));
+    let sketch_config = SpeedSketchConfig::new(FEATURE_POPCOUNT, BLOOM_POPCOUNT, MASK_SEED)
+        .expect("test SpeedSketch configuration must be valid");
+    let scrubber = SBCScrubber::new_speedsketch(sketch_config, EqClusterer::new(0), false);
     #[cfg(feature = "runtime-metrics")]
     let scrubber = scrubber.with_metrics(metrics.clone());
     FileSystem::new_with_scrubber(
