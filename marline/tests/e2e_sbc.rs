@@ -188,3 +188,26 @@ fn edge_case_documents_roundtrip() {
         scrub_latency_rows(&metrics),
     );
 }
+
+#[test]
+fn generated_corpora_roundtrip_through_sbc() {
+    common::check_generated_corpora(|corpus, context| {
+        let docs = corpus.all();
+        #[cfg(feature = "runtime-metrics")]
+        let metrics = MetricsRecorder::enabled_all();
+        let mut fs = make_fs(
+            #[cfg(feature = "runtime-metrics")]
+            &metrics,
+        );
+        let originals = write_all(&mut fs, &docs);
+
+        for (index, actual) in read_all(&fs, docs.len()).iter().enumerate() {
+            assert!(actual == &originals[index], "{context}, file {index}: mismatch before scrub");
+        }
+
+        fs.scrub().unwrap_or_else(|error| panic!("{context}: scrub failed: {error:?}"));
+        for (index, actual) in read_all(&fs, docs.len()).iter().enumerate() {
+            assert!(actual == &originals[index], "{context}, file {index}: mismatch after scrub");
+        }
+    });
+}

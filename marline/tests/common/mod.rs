@@ -237,6 +237,25 @@ pub fn build(seed: u64, opts: &Options) -> Corpus {
     Corpus { similar_groups, unrelated, edge_cases }
 }
 
+/// Runs a property against reproducible corpora with varied document sizes and edits.
+pub fn check_generated_corpora(mut check: impl FnMut(&Corpus, &str)) {
+    const CASES: usize = 32;
+    const MIN_DOCUMENT_SIZE: usize = 16 * 1024;
+    const MAX_DOCUMENT_SIZE: usize = 256 * 1024;
+    let mut rng = SplitMix64::new(0);
+
+    for case in 0..CASES {
+        let seed = rng.next_u64();
+        let size = MIN_DOCUMENT_SIZE + rng.next_usize(MAX_DOCUMENT_SIZE - MIN_DOCUMENT_SIZE + 1);
+        let versions = 2 + rng.next_usize(3);
+        let edit_percent = rng.next_usize(11);
+        let options = Options::new(1, versions, size, edit_percent as f64 / 100.0, false);
+        let context =
+            format!("{case}: seed={seed}, size={size}, versions={versions}, edits={edit_percent}%");
+        check(&build(seed, &options), &context);
+    }
+}
+
 /// Checks sample counts and formats latency rows for the scenario report.
 #[cfg(feature = "runtime-metrics")]
 pub fn stage_metrics_rows(
@@ -307,22 +326,24 @@ pub fn fmt_size(n: usize) -> String {
 /// * `fraction` — how large a share of the window (in bytes) gets modified.
 fn mutate(base: &[u8], seed: u64, fraction: f64) -> Vec<u8> {
     let mut out = base.to_vec();
-    if out.is_empty() {
+    if out.is_empty() || fraction == 0.0 {
         return out;
     }
 
     let mut rng = SplitMix64::new(seed);
     let window_len = (base.len() / 16).max(64).min(base.len());
     let window_start = rng.next_usize(base.len() - window_len + 1);
-    let window_end = window_start + window_len;
+    let original_window_end = window_start + window_len;
     let edits = ((window_len as f64 * fraction) as usize).clamp(1, window_len);
 
     for _ in 0..edits {
+        let window_end = original_window_end.min(out.len());
+        let window_len = window_end - window_start;
         let idx_in_window = rng.next_usize(window_len);
         let idx = window_start + idx_in_window;
         match rng.next_usize(3) {
             0 => {
-                let n = 1 + rng.next_usize(4).min(window_end - idx);
+                let n = (1 + rng.next_usize(4)).min(window_end - idx);
                 for b in out.iter_mut().skip(idx).take(n) {
                     *b = (rng.next_u64() & 0xff) as u8;
                 }
@@ -372,6 +393,15 @@ mod tests {
         let group = &c.similar_groups()[0];
         assert!(group.len() >= 2);
         assert!(group[0] != group[1], "a version must differ from its base");
+    }
+
+    #[test]
+    fn mutate_handles_shrinking_documents() {
+        let base = SplitMix64::new(1).bytes(64);
+        assert!(mutate(&base, 0, 0.0) == base);
+        for seed in 0..32 {
+            assert!(!mutate(&base, seed, 1.0).is_empty(), "seed={seed}");
+        }
     }
 
     #[test]

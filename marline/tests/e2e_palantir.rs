@@ -88,9 +88,11 @@ fn decode_from_target(
     hash: Hash,
 ) -> Vec<u8> {
     let mut cursor = hash;
-    while let Some(&base) = scrubber.delta_bases().get(&cursor) {
+    for _ in 0..scrubber.delta_bases().len() {
+        let Some(&base) = scrubber.delta_bases().get(&cursor) else { break };
         cursor = base;
     }
+    assert!(!scrubber.delta_bases().contains_key(&cursor), "delta bases must be acyclic");
     if cursor == hash {
         return target_map.get(&hash).expect("terminal chunk must be stored").clone();
     }
@@ -264,4 +266,32 @@ fn mixed_corpus_roundtrips_end_to_end() {
         #[cfg(feature = "runtime-metrics")]
         scrub_latency_rows(&recorder, metrics, docs.len()),
     );
+}
+
+#[test]
+fn generated_corpora_roundtrip_through_palantir() {
+    common::check_generated_corpora(|corpus, context| {
+        let docs = corpus.all();
+        let mut scrubber = make_scrubber();
+        let mut target_map = TargetMap::new();
+        #[cfg(feature = "runtime-metrics")]
+        let recorder = MetricsRecorder::enabled_all();
+        #[cfg(feature = "runtime-metrics")]
+        let mut metrics = recorder.batch();
+
+        for doc in &docs {
+            store_doc(
+                &mut scrubber,
+                &mut target_map,
+                doc,
+                #[cfg(feature = "runtime-metrics")]
+                &mut metrics,
+            );
+        }
+
+        for (index, doc) in docs.iter().enumerate() {
+            let decoded = decode_from_target(&scrubber, &target_map, hash_data(doc));
+            assert!(decoded == *doc, "{context}, document {index}: mismatch after scrub");
+        }
+    });
 }
